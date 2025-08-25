@@ -1,0 +1,311 @@
+---
+title: "Report_3"
+output: html_document
+date: "2025-08-20"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+	echo = TRUE,
+	message = FALSE,
+	warning = FALSE
+)
+```
+
+## Getting access to “The Movie DB”
+
+First : create an account on “The Movie DB” then create an “API application” in the account by clicking “Settings”->click on API->“Create” and choose “Developer”,After accepting the “Terms and Conditions”fill the required information.you will have API key  You will have to use it in the URLs when you query the API: it is like your login/password to the service when you use the API.
+Get the data from the movie with ID 550 as shown below:
+
+```{r}
+library(httr)
+library(jsonlite)
+library(readr)
+library(tibble)
+library(dplyr)
+library(purrr)
+
+
+api_key <- "d61c52cf23f6229f39f275e64311cd42"
+
+
+url <- paste0("https://api.themoviedb.org/3/movie/550?api_key=", api_key)
+
+
+response <- GET(url)
+
+
+content_raw <- content(response, "text")
+
+movie_data_550 <- fromJSON(content_raw) 
+
+# to remove the null columns 
+movie_data_550_clean <- movie_data_550 %>%
+  discard(is.null) %>%
+  keep(~ !is.list(.x))
+movie_data_550_clean<-as_tibble(movie_data_550_clean)
+movie_data_550_clean
+```
+
+## Part 1
+
+ - What are the highest grossing dramas from 2010?
+ 
+```{r}
+library(dplyr)
+
+api_key <- "d61c52cf23f6229f39f275e64311cd42"
+
+
+url <- paste0(
+  "https://api.themoviedb.org/3/discover/movie?",
+  "api_key=", api_key,
+  "&primary_release_year=2010",
+  "&with_genres=18",
+  "&sort_by=revenue.desc"
+)
+response <- GET(url)
+
+content_raw <- content(response, "text")
+
+drama_rev_2010 <- fromJSON(content_raw) 
+
+drama_rev_2010_tbl<-as_tibble(drama_rev_2010$results)  
+ 
+drama_rev_2010_tbl 
+
+```
+
+- Have Will Ferrell and Liam Neeson even been in a movie together?
+
+```{r}
+
+api_key <- "d61c52cf23f6229f39f275e64311cd42"
+
+
+will_ferrell_id <- 23659
+liam_neeson_id <- 3896
+
+get_movie <- function(person_id) {
+  url <- paste0("https://api.themoviedb.org/3/person/", person_id, "/movie_credits?api_key=", api_key)
+  response <- GET(url)
+  content_raw <- content(response, "text")
+  credits <- fromJSON(content_raw)
+  as_tibble(credits$cast)
+}
+
+
+# Get movies for each actor
+will_movies <- get_movie(will_ferrell_id)
+liam_movies <- get_movie(liam_neeson_id)
+
+will_ids <- will_movies$id
+liam_ids <- liam_movies$id
+
+common_ids <- will_ids[will_ids %in% liam_ids]
+
+if (length(common_ids) > 0) {
+    common_movies <- will_movies[will_movies$id %in% common_ids, c("title", "release_date")]
+  print(common_movies)
+} else {
+  cat("No movies found with both actors.\n")
+}
+
+```
+
+- Can you find kids movies with Tom Cruise in it?
+```{r}
+library(tidyr)
+
+api_key <- "d61c52cf23f6229f39f275e64311cd42"
+
+
+tom_cruise_id <- 500  
+
+# Get Tom Cruise's movie credits
+url <- paste0("https://api.themoviedb.org/3/person/", tom_cruise_id, "/movie_credits?api_key=", api_key)
+response <- GET(url)
+content_raw <- content(response, "text")
+credits <- fromJSON(content_raw)
+
+# Convert cast data to tibble
+tom_movies <- as_tibble(credits$cast) %>% 
+
+select(title, genre_ids, release_date) %>% 
+  arrange(desc(release_date))
+
+# unnest genre ids
+tom_movies_flat <- tom_movies %>%
+  unnest(genre_ids)   
+
+# Filter for kids/family genre (genre_id = 10751)
+kids_movies <- tom_movies_flat %>%
+  filter(genre_ids == 10751) %>%
+  select(title, release_date, genre_ids)
+
+
+
+kids_movies
+
+
+```
+
+## Part 2 
+
+From RStudio, what query would you make to find the id of the animation movie company “Pixar”? Show both the query and how you extract the id from the result in your report.
+
+```{r}
+
+api_key <- "d61c52cf23f6229f39f275e64311cd42"
+
+url<-paste0( "https://api.themoviedb.org/3/search/company?",
+  "api_key=", api_key,
+  "&query=Pixar")
+response<-GET(url)
+
+
+# Extract
+content_raw <- content(response, "text")
+
+
+pixar_data <- fromJSON(content_raw)
+
+pixar_data_tbl<-as_tibble(pixar_data$results)
+
+pixar_id<-pixar_data_tbl %>% 
+
+filter(name=="Pixar") %>% 
+select(id)
+pixar_id
+
+```
+## Part 3 
+- Write a query that will give you all the Pixar movies and sort them by descending revenue. The result will be given to you as a JSON (parsed to a list by {httr}). Convert this list to a tibble so you have one row per film and one column per interesting piece of information.
+
+```{r}
+
+api_key <- "d61c52cf23f6229f39f275e64311cd42"
+url_pixar_movies<-paste0(
+ "https://api.themoviedb.org/3/discover/movie?",
+  "api_key=", api_key,
+  "&with_companies=3",
+  "&sort_by=revenue.desc")
+response<-GET(url_pixar_movies)
+
+content_raw <- content(response, "text")
+pixar_movies <- fromJSON(content_raw)
+pixar_movies_tbl<-as_tibble(pixar_movies$results)
+
+pixar_movies_tbl
+
+```
+
+## Part 4
+
+compare the popularity of both Disney and Pixar films that came out from 2006 onwards.
+first get the id of both company
+
+```{r}
+library(stringr)
+
+api_key <- "d61c52cf23f6229f39f275e64311cd42"
+query <- URLencode("Walt Disney Pictures")
+
+
+url_walt <- paste0("https://api.themoviedb.org/3/search/company?",
+  "api_key=", api_key,
+  "&query=",query)
+  response <- GET(url_walt)
+  content_raw <- content(response, "text")
+  walt_disney_data <- fromJSON(content_raw)
+  walt_disney_tbl<-as_tibble(walt_disney_data$results)
+
+walt_disney_id<-walt_disney_tbl %>% 
+
+filter(name=="Walt Disney Pictures") %>% 
+select(id)
+
+
+str_glue("Pixar Disney ID: {pixar_id}")
+str_glue("Walt disney id :{walt_disney_id}")
+
+```
+
+- Second, get the vote averages and vote counts for films from Walt Disney Productions and from Pixar using the discover/movies endpoint. Use the API documentation to find out how to get films from 2006 onwards.
+
+```{r}
+api_key <- "d61c52cf23f6229f39f275e64311cd42"
+
+get_company_movies <- function(company_id) {
+  url <- paste0(
+    "https://api.themoviedb.org/3/discover/movie?",
+    "api_key=", api_key,
+    "&with_companies=", company_id,
+    "&primary_release_date.gte=2006-01-01",
+    "&sort_by=vote_average.desc"
+  )
+  
+  response <- GET(url)
+  content_raw <- content(response, "text")
+  data_co_movies <- fromJSON(content_raw)
+  
+  as_tibble(data_co_movies$results) %>%
+    select(title, release_date, vote_average, vote_count, revenue = popularity)
+}
+
+# Get Pixar and Walt Disney data
+
+   pixar_movies_compare <- get_company_movies(pixar_id)
+   
+  walt_movies_compare  <- get_company_movies(walt_disney_id)
+
+
+```
+
+so this is pixer movies:
+```{r}
+pixar_movies_compare
+```
+
+
+And this is walt Disney movies: 
+```{r}
+ walt_movies_compare
+```
+
+- Now, compare the vote averages using boxplots and a t-test, with the aim of answering the question Are the films from Pixar on average more popular than the films from Walt Disney Pictures?
+
+```{r}
+library(ggplot2)
+
+pixar_movies_filtered <- pixar_movies_compare %>%
+  filter(vote_count >= 50) %>%
+  mutate(studio = "Pixar")
+
+walt_movies_filtered <- walt_movies_compare %>%
+  filter(vote_count >= 50) %>%
+  mutate(studio = "Walt Disney")
+
+combine_movies_co<- bind_rows(walt_movies_filtered,pixar_movies_filtered)
+
+ggplot(combine_movies_co, aes(x = studio, y = vote_average, fill = studio)) +
+  
+  geom_boxplot(width = 0.15, outlier.shape = NA, alpha = 0.8) +
+  labs(title = "Comparison Pixer VS Walt disney",
+       x = "Company Name", y = "Vote Average") +
+  theme_minimal()
+
+
+```
+t_test result 
+
+```{r}
+library(infer)
+
+t_test_result<-t.test(data=combine_movies_co,
+     vote_average~studio)
+t_test_result
+```
+so weak evidence that Pixar movies could have slightly higher average vote ratings.
+
+

@@ -1,0 +1,389 @@
+---
+title: "Report_1"
+output: html_document
+date: "2025-08-17"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+	echo = TRUE,
+	message = FALSE,
+	warning = FALSE
+)
+```
+
+## Part 1
+
+From this web site for renting data https://epfl-exts.github.io/rental-scrape/  and This is the code that show to extract data from html page and convert it into table with more than 600 rows and 9 columns, then check the type of data ,after that we can use it to do our analysis of the data set .
+
+```{r}
+library(rvest)
+library(xml2)
+library(dplyr)
+library(readr)
+library(tidyr)
+library(stringr)
+library(tibble)
+
+rental_html <- xml2::read_html("https://epfl-exts.github.io/rental-scrape/")
+
+room_value <- rental_html %>%
+  rvest::html_nodes(css = ".rooms strong") %>%
+  html_text(trim = TRUE)
+
+floor_value <- rental_html %>%
+  rvest::html_nodes(css = ".floor strong") %>%
+  html_text(trim = TRUE)
+
+surface_value <- rental_html %>%
+  rvest::html_nodes(css = ".usable-surface strong") %>%
+  html_text(trim = TRUE)
+
+obj_type <- rental_html %>%
+  rvest::html_nodes(css = ".object-type") %>%
+  html_text(trim = TRUE)
+ 
+price_value <- rental_html %>%
+  rvest::html_nodes(css = ".price .float-right strong") %>%
+  html_text(trim = TRUE)
+
+location <- rental_html %>%
+  rvest::html_nodes(css = ".address") %>%
+  html_text(trim = TRUE)
+
+available_to_rent <- rental_html %>%
+  rvest::html_nodes(css = ".availability strong") %>%
+  html_text(trim = TRUE)
+
+living_space <- rental_html %>%
+  rvest::html_nodes(css = ".living-space strong") %>%
+  html_text(trim = TRUE)
+
+
+rental_data <- tibble(
+  
+  rooms        = parse_character(room_value),
+  floor        = parse_character(floor_value),
+  usable_surface      = parse_character(surface_value),
+  object_type  = as.character(obj_type),
+  price        = parse_double(price_value),
+  currency     ="CHF",
+  location     = as.character(location),
+  availability = as.character(available_to_rent),
+  living_space= as.character(living_space)
+)
+ 
+
+```
+
+## Part 2
+This is the visualization  a scatterplot that showing  evolves with living space of a flat.
+
+```{r}
+library(ggplot2)
+library(stringr)
+library(dplyr)
+
+#  filtered_data <- rental_data %>%
+#  filter(str_detect(object_type, "flat")) 
+   
+ ggplot(data = rental_data, aes(x = living_space, y = price, color=price)) +
+ geom_point(size=3,color = "darkred", alpha = 0.6) +
+  labs(
+    title = "Scatter Plot of the Price vs Living Space of Flats",
+    x = "Living Space (m²)",
+    y = "Price (CHF)"
+  ) +
+theme(plot.background = element_rect(fill = "lightblue"))
+```
+
+
+## Part 3
+
+Create a bar plot showing the number of properties by postcode. Is this agency more “active” in certain areas?
+```{r}
+ rental_data %>%
+  
+  mutate(postal_code = str_extract(location, "\\b\\d{4,5}\\b")) %>%
+  count(postal_code, sort = TRUE) %>%
+  
+ ggplot(aes(x = reorder(as.factor(postal_code), -n), y = n)) +
+  geom_col(color="red",fill="yellow")+
+  theme_minimal()+
+  labs(title = "The No.of Properties by Postcode",
+       x="Postcode")+
+  
+  theme(plot.background = element_rect(fill = "black"),
+         plot.title = element_text(color = "white", size = 16, face = "bold"),
+      
+        axis.text.x = element_text(colour = "white"),
+       axis.text.y = element_text(colour = "white"),
+  )
+
+
+```
+
+## Part 4
+
+Create a more complex scatterplot, showing how price evolves with living space of the flat by postcode and by floor. You can use colors and/or facets to make the categories visible.
+
+```{r}
+ rental_data %>%
+  filter(floor %in% 1:6) %>%   # only flats, floors 1–6
+  mutate(
+    postal_code = str_extract(location, "\\b\\d{4,5}\\b"),
+    floor = as.factor(floor)
+  )%>%
+  
+  
+  
+  ggplot(aes(x = living_space, y = price, color = postal_code)) +
+  geom_point(alpha = 0.7, size = 2) +
+  facet_wrap(~ floor, ncol = 3) +   # facet by floor, 3 per row
+  labs(
+    title = "Price of Flats over Living Space",
+    subtitle = "Separated by floor (facets) and postcodes (colors)",
+    x = "Surface in m²",
+    y = "Price in CHF"
+  ) +
+
+  theme_minimal()+
+  theme(legend.position = "none")
+  
+
+
+```
+```{r}
+summary_stats <- rental_data %>%
+  filter(floor %in% 1:6) %>%
+  mutate(postal_code = str_extract(location, "\\b\\d{4}\\b")) %>%
+  group_by(postal_code, floor) %>%
+  summarise(mean_price = mean(as.numeric(price), na.rm = TRUE), .groups = "drop")
+
+max_combo <- summary_stats %>% slice_max(mean_price, n = 1, with_ties = FALSE)
+min_combo <- summary_stats %>% slice_min(mean_price, n = 1, with_ties = FALSE)
+```
+
+
+we can see that the price of flats generally increases with
+living space, across all floors. 
+The most expensive combination is postcode `r max_combo$postal_code` on floor `r max_combo$floor`,  
+with an average monthly rent of around `r round(max_combo$mean_price)` CHF.
+.............................................
+
+## Part 5
+
+Can you see any trends for listings with addresses only available on demand? Are they more expensive or less? Bigger living space? Higher floor?
+
+Box_plot or violin plots work really well to compare distributions of values between groups. So use one for each of the three questions above.
+
+- This is for Price distribution:
+
+```{r}
+rental_data_compare <- rental_data %>%
+  mutate(
+   
+    address_on_demand = ifelse(str_detect(location, "on request"), 
+                               "On request","Public"),
+    
+    # numeric conversions
+    floor = parse_number(floor),
+    living_space = parse_number(living_space),
+  #  usable_surface = parse_number(usable_surface)
+  )
+ggplot(rental_data_compare, aes(x = address_on_demand, y = price, fill = address_on_demand)) +
+ 
+  geom_boxplot(width = 0.15, outlier.shape = NA, alpha = 0.8) +
+  labs(title = "Price distribution: On-demand vs. Public addresses",
+       x = "Address type", y = "Price (CHF)") +
+  theme_minimal()
+
+
+```
+- This code for Living space distribution 
+```{r}
+rental_data_compare <- rental_data %>%
+  mutate(
+   
+    address_on_demand = ifelse(str_detect(location, "on request"), 
+                               "On request","Public"),
+    
+    # numeric conversions
+    floor = parse_number(floor),
+    living_space = parse_number(living_space),
+  #  usable_surface = parse_number(usable_surface)
+  )
+
+
+ggplot(rental_data_compare, aes(x = address_on_demand, y = living_space, fill = address_on_demand)) +
+  
+  geom_boxplot(width = 0.15, outlier.shape = NA, alpha = 0.8) +
+  labs(title = "Living space distribution: On-demand vs. Public addresses",
+       x = "Address type", y = "Living space (m²)") +
+  theme_minimal()
+
+
+
+```
+
+- this is for Floor distribution
+
+```{r}
+rental_data_compare <- rental_data %>%
+  mutate(
+   
+    address_on_demand = ifelse(str_detect(location, "on request"), 
+                               "On request","Public"),
+    
+    # numeric conversions
+    floor = parse_number(floor),
+    living_space = parse_number(living_space),
+  #  usable_surface = parse_number(usable_surface)
+  )
+
+ggplot(rental_data_compare, aes(x = address_on_demand, y = floor, fill = address_on_demand)) +
+  
+  geom_boxplot(width = 0.15, outlier.shape = NA, alpha = 0.8) +
+  labs(title = "Floor distribution: On-demand vs. Public addresses",
+       x = "Address type", y = "Floor") +
+  theme_minimal()
+
+```
+
+## Part 6 
+1- Make a table summarising group size, median, average, standard-deviation, minimum and maximum of the variable price per square-meter (expressed in CHF/m2
+).Is there a difference in price per square-meter for these 2 groups of flats?
+
+```{r}
+rental_data_compare <- rental_data %>%
+  mutate(
+    address_on_demand = ifelse(str_detect(location, "on request"), 
+                               "On request", "Public"),
+    living_space = parse_number(living_space),
+    price_per_sqm = price / living_space
+  )
+
+
+table_summary <- rental_data_compare %>% 
+  group_by(address_on_demand) %>% 
+  summarise(
+    group_size = sum(!is.na(price_per_sqm)),
+    median_price_per_sqm = median(price_per_sqm, na.rm = TRUE),
+    average_price_per_sqm = mean(price_per_sqm, na.rm = TRUE),
+    sd_price_sqm = sd(price_per_sqm, na.rm = TRUE),
+    minimum = min(price_per_sqm, na.rm = TRUE),
+    maximum = max(price_per_sqm, na.rm = TRUE),
+     number_of_flats = n(),
+    .groups = "drop"
+  )
+
+table_summary
+```
+ 
+ If “On request” flats have higher median/average, your initial impression is that these flats are generally more expensive per m².
+
+If the spread (sd) is higher, these flats are more variable in price.
+
+-Here the t_test result for Is there a difference in price per square-meter for these 2 groups of flats, 
+
+```{r}
+
+
+t_test_result <- t.test(
+  price_per_sqm ~ address_on_demand,
+  data = rental_data_compare,
+  #alternative = "two.sided"
+)
+
+t_test_result
+
+
+```
+according to the above statistical there is no difference between the price per sqm and the 2 groups of flats whether it is on demand or not.
+
+......................................
+
+## Part 7
+
+the same as in part 6, but now looking at the variable price (expressed in CHF).
+Compare the results of price per square-meter with those for price. Are there differences between the results? How would you interpret these differences?
+
+```{r}
+
+t_test_result <- t.test(
+  price ~ address_on_demand,
+  data = rental_data_compare,
+  #alternative = "two.sided"
+)
+
+t_test_result
+
+```
+according to the p_value it is <0.05 so there is different in price between the 2 groups of flats whether it is on demand or not 
+
+.........................
+
+
+## Part 8
+
+Convert a subset of 30 addresses to latitude and longitude using an API and plot them on a map using {ggmap} (or {leaflet} if you cannot get {ggmap} to work).
+
+
+```{r}
+library(httr2)
+library(dplyr)
+library(purrr)
+library(tibble)
+library(leaflet)
+
+api_key <- "pk.34ec1a1daa82647c9835efdec7c6af8b"
+
+# Function using httr2
+get_latlon_httr2 <- function(addresses, api_key, sleep_time = 1) {
+  
+  map_dfr(addresses, function(address) {
+    
+    url <- request("https://us1.locationiq.com/v1/search.php") %>%
+      req_url_query(
+        key = api_key,
+        q   = address,
+        format = "json"
+      )
+    
+    Sys.sleep(sleep_time)  # avoid hitting rate limits
+    
+    res <- url %>%
+      req_perform() %>%
+      resp_body_json()
+    
+    tibble(
+      location  = address,
+      latitude  = as.numeric(res[[1]]$lat),
+      longitude = as.numeric(res[[1]]$lon)
+    )
+  })
+}
+
+# Prepare subset of 30 addresses
+sub_rental_data <- rental_data %>%
+  filter(
+    !is.na(location),
+    !str_detect(location, "Address on request")
+  ) %>%
+  head(30)
+
+addresses <- sub_rental_data$location
+
+# Run function
+geocoded <- get_latlon_httr2(addresses, api_key)
+
+# Plot on leaflet map
+leaflet(geocoded) %>%
+  addTiles() %>%
+  addMarkers(~longitude, ~latitude, popup = ~location)
+
+```
+
+
+
+

@@ -1,0 +1,468 @@
+---
+title: "Report_2"
+output: html_document
+date: "2025-08-18"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+	echo = TRUE,
+	message = FALSE,
+	warning = FALSE
+)
+```
+
+## Import Database
+
+
+
+```{r}
+library(DBI)
+library(dplyr)
+library(readr)
+library(RSQLite)
+
+politicians_data<-dbConnect(SQLite(),"zh_politicians.db")
+dbListTables(politicians_data)  
+address_tbl<-tbl(politicians_data,"ADDRESSES") %>% 
+  collect()
+affil_tbl<-tbl(politicians_data,"AFFILIATIONS") %>% 
+  collect()
+mandates_tbl<-tbl(politicians_data,"MANDATES") %>% 
+ collect()
+person_tbl<-tbl(politicians_data,"PERSONS") %>% 
+  collect()
+
+
+```
+## Part 1
+
+The MANDATES table has information about when people were elected, when their mandate ended and on which assembly they sat.
+
+Using a line plot, show how the number of people with an active mandate changed over the years. You will have one line per assembly.
+
+First 
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(purrr)
+
+mandates_years <- mandates_tbl %>%
+  collect() %>% 
+  filter(!(is.na(MANDATE_START_YEAR))) %>%
+  filter(MANDATE_START_YEAR != 0 , MANDATE_END_YEAR != 0) %>% 
+  select(ID,PERSON_ID, MANDATE_START_YEAR,MANDATE_END_YEAR,ASSEMBLY)
+
+
+ list_years <- mandates_years %>%
+  mutate(active_years = map2(MANDATE_START_YEAR,MANDATE_END_YEAR, seq)) %>%  
+  unnest(active_years)
+ 
+mandates_count <- list_years %>%
+  select(ID,PERSON_ID, ASSEMBLY,active_years) %>% 
+  group_by(ASSEMBLY, active_years) %>% 
+  summarise(active_no=n()) %>%
+  ungroup()
+
+ mandates_count
+
+
+
+```
+
+
+## Part 2 
+
+Expand on the plot you just produced. This time you want to show a facet charts with one chart per assembly. In each chart, have one line for men and one line for women.
+
+```{r}
+
+ gender_person<- person_tbl %>% 
+  collect()
+
+  
+ person_gender_join <- list_years %>%
+  inner_join(gender_person, by = c("PERSON_ID" = "ID")) %>% 
+  select(ID, PERSON_ID, MANDATE_START_YEAR, MANDATE_END_YEAR, ASSEMBLY,active_years, GENDER) %>% 
+ filter(GENDER!="")
+ 
+ person_gen_count <- person_gender_join %>%
+  select(ID,PERSON_ID, ASSEMBLY,active_years,GENDER) %>% 
+  group_by(ASSEMBLY, active_years,GENDER) %>% 
+  summarise(active_no=n()) %>%
+  ungroup()
+
+
+```
+ 
+ - This is a chart to show a facet charts with one chart per assembly. In each chart, have one line for men and one line for women.
+
+```{r}
+ggplot(person_gen_count, aes(
+  x = active_years, y = active_no, color = GENDER)) +
+  geom_line(linewidth = 1) +
+  theme_minimal() +
+  facet_wrap(~ASSEMBLY,scales="free") +
+  labs(
+    title = "Number of Active mandates Over Time by Assembly and Gender",
+    x = "Year",
+    y = "Number of Active Mandates",
+    color = "Gender"
+  )
+
+
+```
+
+
+## Part 3 
+
+Create a new plot showing the proportion of elected politicians from each party in the year 2000. You want to show this by assembly, so use one facet with one pie chart per assembly. 
+
+```{r}
+affil_party<- affil_tbl %>% 
+  collect()
+
+affil_join <- list_years %>%
+  left_join(affil_party, by = "PERSON_ID") %>% 
+  select(PERSON_ID, MANDATE_START_YEAR, MANDATE_END_YEAR, ASSEMBLY, active_years, PARTY) %>%
+  filter(active_years == 2000,PARTY != "")
+
+
+affill_count<-affil_join %>% 
+  select(PERSON_ID,ASSEMBLY,PARTY) %>% 
+  group_by(ASSEMBLY,PARTY) %>% 
+  summarise(count_party=n() ) %>% 
+ # mutate(prop_value=count_party/sum(count_party)*100) %>% 
+  ungroup()
+  
+
+ggplot(affill_count, aes(x="", y=count_party, fill=PARTY)) +
+  geom_col(width = 1) +
+  coord_polar(theta = "y")+
+  facet_wrap(~ASSEMBLY,
+             scales="free")+
+   
+  labs(title = "the proportion of elected politicians in each party 2000",
+       fill = "Party")
+ 
+```
+
+
+## Part 4
+
+Have another look at the composition of the assemblies: this time use a line chart to show how it changed over the years.
+
+
+```{r}
+
+affil_party_line<- affil_tbl %>% 
+  collect()
+
+affil_join_line <- list_years %>%
+  left_join(affil_party_line, by = "PERSON_ID") %>% 
+  select(PERSON_ID,ASSEMBLY, active_years, PARTY) %>%
+  filter(PARTY != "")
+
+affill_count_line<-affil_join_line %>% 
+  select(PERSON_ID,ASSEMBLY,PARTY,active_years) %>% 
+  group_by(ASSEMBLY,PARTY,active_years) %>% 
+  summarise(count_party_line=n() ) %>% 
+  ungroup()
+
+
+ # arrange(ASSEMBLY, PARTY, active_years)
+
+ggplot(data=affill_count_line, aes(
+  x = active_years, y = count_party_line, color = PARTY)) +
+  geom_line() +
+  theme_minimal() +
+  facet_wrap(~ASSEMBLY,
+             scales="free") +
+  labs(
+    title = "Composition of the assemblies Over Time ",
+    x = "Year",
+    y = "prop",
+    color = "Party"
+  )+
+  theme(
+    legend.position = "none")
+  
+
+
+```
+
+
+## Part 5
+For the politicians that have a YEAR_OF_DEATH in the data, find the average life span. Does it change if you have a TITLE 
+
+```{r}
+library(infer)
+
+
+life_span_person<-person_tbl %>% 
+filter(YEAR_OF_DEATH!="",YEAR_OF_BIRTH!=0) %>% 
+  select(FIRSTNAME,LASTNAME,YEAR_OF_BIRTH,YEAR_OF_DEATH,TITLE)
+
+life_span_person<- life_span_person %>% 
+  
+mutate( 
+  YEAR_OF_DEATH= as.numeric(YEAR_OF_DEATH),
+  span_life=(YEAR_OF_DEATH) - as.numeric(YEAR_OF_BIRTH))
+
+life_span_person<-life_span_person %>% 
+
+  mutate(Titel_availability=ifelse(TITLE!="","has_title","no_title"))
+
+
+mean_data<-life_span_person %>% 
+ group_by(Titel_availability) %>% 
+ summarise(mean_span=mean(span_life))
+
+mean_data
+
+```
+
+Here to create plot to see group differences 
+
+```{r}
+ggplot(mean_data,aes(
+  x=Titel_availability,
+  y=mean_span,
+  fill=Titel_availability
+))+
+  geom_col()+ 
+  labs(title ="Average Lifespan by Title Availability"
+       )
+```
+* According to the plot we will see the group of "has title"  life average is higher 
+.....
+  
+ Here the code to see the statistical result 
+ 
+```{r}
+t_result<-life_span_person %>% 
+ t_test(span_life~Titel_availability,
+        order = c("has_title","no_title"))
+ t_result
+```
+
+ according to the test there is a difference between people who has title or do not have it so we will reject the null hypothesis (there is No difference).
+ .....................................
+ 
+## Part 6
+ splits the politicians into 2 subgroups: one subgroup of politicians who were BORN_BEFORE_1918 ,and another subgroup BORN_AFTER_1918
+
+
+```{r}
+Born_before_1918<- life_span_person %>% 
+filter(YEAR_OF_BIRTH<1918) %>% 
+  select(FIRSTNAME,LASTNAME,YEAR_OF_BIRTH,span_life,Titel_availability)
+
+Born_after_1918<-life_span_person %>% 
+ filter(YEAR_OF_BIRTH>=1918) %>% 
+  select(FIRSTNAME,LASTNAME,YEAR_OF_BIRTH,span_life,Titel_availability)
+
+
+
+```
+
+Visualization for Born before 1918
+
+```{r}
+ggplot(Born_before_1918,aes(
+  x=Titel_availability,
+  y=span_life,
+  fill=Titel_availability
+))+
+  geom_boxplot()+
+  labs(
+    title="Politicians born were before 1918")
+```
+The chart shows a difference in the ages between people with titles and those without. It indicates that individuals with titles tend to have a higher lifespan compared to those without titles.
+...........
+
+ Here the code for t_test for Born before 1918
+ 
+```{r}
+
+t_result<-Born_before_1918 %>% 
+ t_test(span_life~Titel_availability,
+        order = c("has_title","no_title"))
+ t_result
+
+```
+according to the p_value <5 so we will reject the null hypothesis (no difference) because the people who has title the mean average of death before 1918 is higher .
+...................................
+
+Visualization for Born after 1918
+
+```{r}
+
+ggplot(Born_after_1918,aes(
+  x=Titel_availability,
+  y=span_life,
+  fill=Titel_availability
+))+
+  geom_boxplot()+
+  labs(title = "Politicians were born after 1918")
+
+```
+ 
+ The chart shows a difference in the ages between people with titles and those without. It indicates that individuals without titles tend to have a higher lifespan compared to those with titles.
+ ...............................
+
+ Here the code for t_test for Born after 1918
+ 
+```{r}
+t_result<-Born_after_1918 %>% 
+ t_test(span_life~Titel_availability,
+        order = c("has_title","no_title"))
+ t_result
+
+```
+according to the p_value >5 so we will accept  the null hypothesis (no difference) without titles tend to have a higher lifespan compared to those with titles. after 1918  
+
+....................
+
+## Part 7
+
+Which politicians have had the most mandates? Create a top 10 horizontal bar chart.
+
+```{r}
+library(stringr)
+
+person_mandates_join<- person_tbl %>% 
+  inner_join(mandates_tbl,by=c("ID"="PERSON_ID")) %>% 
+  select(ID,FIRSTNAME,LASTNAME)
+
+top_10_polit<- person_mandates_join %>% 
+    group_by(ID,FIRSTNAME,LASTNAME) %>%
+     summarise(count_polit=n()) %>% 
+  arrange(desc(count_polit)) %>%
+   head(10) %>% 
+   mutate(FULLNAME = paste(FIRSTNAME, LASTNAME))
+  
+  
+
+ggplot(top_10_polit,mapping =  aes(
+  x= FULLNAME,
+  y=count_polit
+))+
+  geom_col()+
+  coord_flip()+
+  labs(title = "Top 10 of Politician has mandates")
+
+```
+
+## Part 8 
+
+Do some politicians have multiple mandates at the same time? You will need to find a way to check if some mandates started before the previous one of the same politician ended.
+
+```{r}
+library(lubridate)
+
+multiple_mandates<-mandates_tbl %>% 
+  
+ filter(MANDATE_START_MONTH != 0, MANDATE_START_DAY != 0) %>%
+  mutate(Mandate_start_date=MANDATE_START_YEAR, MANDATE_START_MONTH, MANDATE_START_DAY) %>% 
+    filter(MANDATE_END_MONTH != 0, MANDATE_END_DAY != 0) %>%
+     mutate(Mandate_end_date= MANDATE_END_YEAR,MANDATE_END_MONTH , MANDATE_END_DAY)
+
+multiple_check_polit<-multiple_mandates %>% 
+   
+  group_by(PERSON_ID) %>% 
+  arrange(Mandate_start_date) %>%
+  mutate(has_overlap = Mandate_start_date <lag(Mandate_end_date)) %>%
+  filter(has_overlap== TRUE) %>% 
+  select(PERSON_ID,has_overlap)
+
+multiple_check_polit
+
+```
+if it is true it means the politician has multiple mandate.
+
+.................
+
+## Part 9
+
+Have some politicians been affiliated to different parties over the years?
+
+```{r}
+
+affil_party_year<-affil_party %>% 
+  filter(PARTY!="") %>% 
+
+group_by(PERSON_ID) %>% 
+   summarise( n_parties = n_distinct(PARTY)) %>% 
+  filter(n_parties>1)
+
+  affil_party_year
+
+```
+
+## Part 10
+
+Take a sample of 20 politicians with a listed address and plot them on a map with {leaflet} or {ggmap}. You will need to use an API that converts the addresses to geocoordinates.
+
+```{r}
+library(httr2)
+library(leaflet)
+
+politician_address<- address_tbl %>% 
+filter(STREET!="",HOUSE_NUMBER!="",POSTAL_CODE!="",CITY!="") %>% 
+  mutate(full_address=paste(STREET,HOUSE_NUMBER,POSTAL_CODE,CITY)) %>% 
+  head(20)
+
+api_key <- "pk.34ec1a1daa82647c9835efdec7c6af8b"
+
+# Function using httr2
+get_latlon_httr2 <- function(addresses, api_key, sleep_time = 1) {
+  
+  map_dfr(addresses, function(address) {
+    
+    url <- request("https://us1.locationiq.com/v1/search.php") %>%
+      req_url_query(
+        key = api_key,
+        q   = address,
+        format = "json"
+      )
+    
+    Sys.sleep(sleep_time)  # avoid hitting rate limits
+    
+    res <- url %>%
+      req_perform() %>%
+      resp_body_json()
+    
+    tibble(
+       full_address = address,
+      latitude  = as.numeric(res[[1]]$lat),
+      longitude = as.numeric(res[[1]]$lon)
+    )
+  })
+}
+
+
+ addresses <-  politician_address$full_address
+ 
+ # Run function
+geocoded <- get_latlon_httr2(addresses, api_key)
+
+# Inspect results
+head(geocoded)
+
+
+```
+Here the 20 politician adress
+
+```{r}
+
+# Plot on leaflet map
+leaflet(geocoded) %>%
+  addTiles() %>%
+  addMarkers(~longitude, ~latitude, popup = ~full_address)
+
+
+```
+
